@@ -3,21 +3,21 @@
   "changed_repos": [
     {
       "branch": "main",
-      "currentHead": "3cc0b6ec6cece293287641be976bf65ecec8e83d",
+      "currentHead": "9e6fddae38c9eb8148dc48673776a3502279bea0",
       "firstRun": false,
       "newCommitCount": 1,
       "newCommits": [
         {
-          "date": "2026-11-20T12:17:25Z",
-          "message": "Updated hosts (2026-11-20 12:17 UTC, #1375)",
-          "sha": "3cc0b6ec6cece293287641be976bf65ecec8e83d",
-          "url": "https://github.com/ignaciocastro/a-dove-is-dumb/commit/3cc0b6ec6cece293287641be976bf65ecec8e83d"
+          "date": "2026-11-23T18:56:09Z",
+          "message": "Updated hosts (2026-11-23 18:56 UTC, #1376)",
+          "sha": "9e6fddae38c9eb8148dc48673776a3502279bea0",
+          "url": "https://github.com/ignaciocastro/a-dove-is-dumb/commit/9e6fddae38c9eb8148dc48673776a3502279bea0"
         }
       ],
       "owner": "ignaciocastro",
-      "previousHead": "aeae76ae3356d3c8f0479d2cc292c08772d2327c",
+      "previousHead": "3cc0b6ec6cece293287641be976bf65ecec8e83d",
       "repo": "a-dove-is-dumb"
     }
   ],
-  "dispatched_at": "2026-11-20T13:28:44.499Z"
+  "dispatched_at": "2026-11-23T20:40:42.505Z"
 }
