@@ -1,6 +1,6 @@
 {
   "name": "Adobe Telemetry Blocklist",
-  "description": "====================================================\nAdobe Telemetry Blocklist\n----------------------------------------------------\nDomains:      7864\nAddresses:    49\nUpdated:      Nov 23, 2026, 08:40 PM (UTC)\nList size:    223 KiB\nMaintainer:   Cantue\nExpires:      1 day (update frequency)\nLicense:      GPL-3.0\n====================================================\n",
+  "description": "====================================================\nAdobe Telemetry Blocklist\n----------------------------------------------------\nDomains:      7865\nAddresses:    49\nUpdated:      Nov 25, 2026, 11:04 PM (UTC)\nList size:    223 KiB\nMaintainer:   Cantue\nExpires:      1 day (update frequency)\nLicense:      GPL-3.0\n====================================================\n",
   "denied-remote-domains": [
     "008a6im17xf.zavjl.adobestats.io",
     "0093ii0ri9gy.75rah.adobestats.io",
@@ -6037,6 +6037,7 @@
     "rty2bur26.2coyv.adobestats.io",
     "ru0u22bmfi.pkxns.adobestats.io",
     "rucepwyw1.mw1i8.adobestats.io",
+    "rupmsjmytiwg.u0op6.adobestats.io",
     "rupq6o8mh.g51h4.adobestats.io",
     "rv7x8sdg8.sf7e3.adobestats.io",
     "rvag0qa5.lqn0m.adobestats.io",
