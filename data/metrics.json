@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-28T03:53:01Z",
-  "total_domains": 7868,
+  "generated_at": "2026-11-30T11:04:56Z",
+  "total_domains": 7870,
   "total_addresses": 49,
   "stale_source_count": 0,
   "sources": [
@@ -9,8 +9,8 @@
       "repo": "ignaciocastro/a-dove-is-dumb@main",
       "path": "pihole.txt",
       "format": "hosts",
-      "raw": 7615,
-      "valid": 7614,
+      "raw": 7617,
+      "valid": 7616,
       "invalid": 0,
       "duplicates_removed": 1,
       "reused": false,
