@@ -1,23 +1,31 @@
 name: update_blocklist
 
+# Started by the monitor (repository_dispatch) only when an
+# upstream source file changed, or manually. Each run re-checks for itself by
+# comparing each upstream file's Git blob SHA with the copy committed in
+# data/sources/<id>.raw, so the dispatch payload is never trusted or used.
+# Fallback if the Worker ever goes away: add back
+#   schedule:
+#     - cron: "17 * * * *"
+
 on:
   repository_dispatch:
     types: [update_blocklist]
-  workflow_dispatch: # Manual trigger
+  workflow_dispatch:
     inputs:
       full_rebuild:
         description: "Force refetch all sources"
         required: false
         default: "false"
         type: choice
-        options: ["false","true"]
+        options: ["false", "true"]
 
 permissions:
-  contents: write # Needed to push changes
+  contents: write # push the regenerated blocklist
 
 concurrency:
   group: update-blocklist
-  cancel-in-progress: true
+  cancel-in-progress: false # never kill a run mid-push; detection is stateless anyway
 
 jobs:
   update-blocklist:
@@ -26,6 +34,8 @@ jobs:
     env:
       SOURCES_JSON: ${{ vars.SOURCES_JSON }}
       BLOCKLIST_NAME: "Adobe Telemetry Blocklist"
+      GH_TOKEN: ${{ github.token }}
+      PAYLOAD_FILE: /tmp/upstream-changes.json # read by scripts/update.sh, never committed
 
     steps:
       - name: Checkout repository
@@ -33,85 +43,90 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Show dispatch payload (if repository_dispatch)
-        if: ${{ github.event_name == 'repository_dispatch' }}
-        run: |
-          echo "Received repository_dispatch payload:"
-          echo '${{ toJson(github.event.client_payload) }}' > payload.json
-          jq '.' payload.json || cat payload.json
-
-      # Map manual input to FORCE_FULL_REBUILD (workflow_dispatch)
-      - name: Map manual full_rebuild input
-        if: ${{ github.event_name == 'workflow_dispatch' }}
-        run: |
-          if [[ "${{ github.event.inputs.full_rebuild }}" == "true" ]]; then
-            echo "FORCE_FULL_REBUILD=1" >> "$GITHUB_ENV"
-            echo "Manual full rebuild requested."
-          fi
-
-      - name: Run update script
+      - name: Detect upstream file changes
+        id: detect
         shell: bash
         run: |
           set -euo pipefail
-          echo "FORCE_FULL_REBUILD=${FORCE_FULL_REBUILD:-}"
-          if [[ -z "${SOURCES_JSON:-}" ]]; then
-            echo "ERROR: SOURCES_JSON env not set." >&2
-            exit 1
+          [[ -n "${SOURCES_JSON:-}" ]] || { echo "::error::SOURCES_JSON repository variable is not set"; exit 1; }
+          jq -e 'type == "array" and length > 0' <<<"$SOURCES_JSON" >/dev/null \
+            || { echo "::error::SOURCES_JSON must be a non-empty JSON array"; exit 1; }
+
+          changed='[]'
+          errors=0
+
+          while IFS=$'\t' read -r id owner repo branch path; do
+            key="${owner}/${repo}@${branch}"
+            ref_enc=$(jq -rn --arg v "$branch" '$v|@uri')
+            path_enc=$(jq -rn --arg v "$path" '$v|split("/")|map(@uri)|join("/")')
+
+            # Blob SHA of the copy we last built from (empty if never fetched).
+            local_sha=$(git rev-parse -q --verify "HEAD:data/sources/${id}.raw" 2>/dev/null || true)
+
+            # Blob SHA of the upstream file right now (metadata only, no download).
+            upstream_sha=""
+            for attempt in 1 2 3; do
+              if upstream_sha=$(gh api "repos/${owner}/${repo}/contents/${path_enc}?ref=${ref_enc}" --jq .sha 2>/dev/null) \
+                 && [[ "$upstream_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                break
+              fi
+              upstream_sha=""
+              sleep $(( attempt * 5 ))
+            done
+
+            if [[ -z "$upstream_sha" ]]; then
+              echo "::warning::Could not read ${key}:${path} from the GitHub API; keeping the cached copy"
+              errors=$(( errors + 1 ))
+              continue
+            fi
+
+            if [[ "$upstream_sha" == "$local_sha" ]]; then
+              echo "unchanged  ${key}:${path}  ${upstream_sha:0:12}"
+            else
+              echo "CHANGED    ${key}:${path}  ${local_sha:0:12} -> ${upstream_sha:0:12}"
+              changed=$(jq -c --arg o "$owner" --arg r "$repo" --arg b "$branch" \
+                '. + [{owner:$o, repo:$r, branch:$b}] | unique' <<<"$changed")
+            fi
+          done < <(jq -r '.[] | [.id, .owner, .repo, (.branch // "main"), .path] | @tsv' <<<"$SOURCES_JSON")
+
+          # Same shape update.sh already understands: only listed repos are refetched.
+          jq -n --argjson c "$changed" '{changed_repos: $c}' > "$PAYLOAD_FILE"
+
+          count=$(jq 'length' <<<"$changed")
+          echo "changed_count=${count}" >> "$GITHUB_OUTPUT"
+          echo "errors=${errors}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Upstream check"
+            echo "Changed sources: **${count}** · API errors: **${errors}**"
+            jq -r '.[] | "- \(.owner)/\(.repo)@\(.branch)"' <<<"$changed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run update script
+        if: steps.detect.outputs.changed_count != '0' || github.event.inputs.full_rebuild == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event.inputs.full_rebuild }}" == "true" ]]; then
+            export FORCE_FULL_REBUILD=1
+            echo "Manual full rebuild requested."
           fi
-          echo "$SOURCES_JSON" | jq -e . >/dev/null
           chmod +x scripts/update.sh
           ./scripts/update.sh
 
-      - name: Summarize changed repos from payload (optional)
-        if: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.changed_repos }}
-        run: |
-          echo "Changed repositories from upstream:"
-          echo '${{ toJson(github.event.client_payload.changed_repos) }}' \
-            | jq -r '.[] | "\(.owner)/\(.repo)@\(.branch) newCommits=\(.newCommitCount) rewrite=\(.historyRewrite)"'
-
-      - name: Post-generation sanity
-        run: |
-          echo "=== Workspace root ==="
-          ls -al
-          echo "=== data/ ==="
-          ls -al data || true
-          echo "=== Git status (porcelain) ==="
-          git status --porcelain || true
-          if [[ -f blocklist.lsrules ]]; then
-            echo "First 12 lines of blocklist.lsrules:"
-            head -n 12 blocklist.lsrules
-          else
-            echo "blocklist.lsrules NOT FOUND (unexpected)"
-          fi
-          if [[ -f data/metrics.json ]]; then
-            echo "metrics.json summary:"
-            jq '{generated_at, total_domains, sources_count: (.sources | length)}' data/metrics.json || true
-          else
-            echo "metrics.json NOT FOUND (unexpected)"
-          fi
-
       - name: Commit and push changes (if any)
+        if: steps.detect.outputs.changed_count != '0' || github.event.inputs.full_rebuild == 'true'
         shell: bash
         env:
           GIT_AUTHOR_NAME: cyber-bot
           GIT_AUTHOR_EMAIL: github-actions@users.noreply.github.com
         run: |
           set -euo pipefail
-
-          echo "=== Pre-add git status ==="
-          git status --short
-
-          # Detect *any* change (tracked or untracked)
           if ! git status --porcelain | grep -q .; then
             echo "No changes to commit."
             exit 0
           fi
 
-          # Stage everything (new / modified / deletions)
           git add -A
-          echo "=== Post-add git status ==="
-          git status --short
-
           git config user.name  "$GIT_AUTHOR_NAME"
           git config user.email "$GIT_AUTHOR_EMAIL"
 
@@ -119,10 +134,8 @@ jobs:
           TOTAL=$(jq -r '.total_domains // empty' data/metrics.json 2>/dev/null || echo "")
           HASH=$( (sha256sum blocklist.lsrules 2>/dev/null || echo "nohash  -") | awk '{print $1}' | cut -c1-12 )
 
-          SUBJECT="Updated blocklist (${TS})"
-
           {
-            echo "$SUBJECT"
+            echo "Updated blocklist (${TS})"
             echo
             [ -n "$TOTAL" ] && echo "Total domains: $TOTAL"
             echo "SHA256 (first 12 chars): $HASH"
@@ -130,11 +143,14 @@ jobs:
             echo "Workflow run: $GITHUB_RUN_ID"
           } > /tmp/commitmsg
 
-          # If nothing actually staged (edge case), exit gracefully
-          if git diff --cached --quiet; then
-            echo "Nothing staged after add (unexpected)."
-            exit 0
-          fi
-
-          git commit -F /tmp/commitmsg || { echo "Commit skipped."; exit 0; }
+          git diff --cached --quiet && { echo "Nothing staged."; exit 0; }
+          git commit -F /tmp/commitmsg
           git push
+
+      # Fail visibly (GitHub emails you) if an upstream check errored, but only
+      # after any other changed source has been built and pushed.
+      - name: Report upstream check failures
+        if: steps.detect.outputs.errors != '0'
+        run: |
+          echo "::error::${{ steps.detect.outputs.errors }} upstream source(s) could not be checked; see the 'Detect upstream file changes' step."
+          exit 1
